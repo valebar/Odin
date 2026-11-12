@@ -8,9 +8,18 @@ REM argument here goes to `odin test`, e.g. `run.bat -o:speed`.
 
 REM The corpus is run once per calling convention. "vectorcall" is checked
 REM against MSVC, which defines it, and which clang disagrees with in places.
+REM "vectorcall" is x86 only, so it is skipped for an arm64 odin.exe (ODIN_ARM64, set by run_tests.bat, or read
+REM here from the machine field of odin.exe's PE header when this is run on its own).
+if not defined ODIN_ARM64 (
+	for /f %%m in ('powershell -NoProfile -Command "$b = [IO.File]::ReadAllBytes('..\..\odin.exe'); [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 0x3C) + 4)" 2^>NUL') do (
+		if "%%m" == "43620" set ODIN_ARM64=1
+	)
+)
 set ODIN_ARGS=%*
 call :corpus c clang || exit /b
-call :corpus vectorcall cl || exit /b
+if not defined ODIN_ARM64 (
+	call :corpus vectorcall cl || exit /b
+)
 exit /b 0
 
 :corpus
