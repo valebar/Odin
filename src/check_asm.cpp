@@ -575,7 +575,7 @@ gb_internal void asm_call_pin_candidates(Asm_amd64 *asm_ctx, AsmRegClass reg_cla
 
 gb_internal bool asm_arm64_x18_is_reserved(void) {
 	// NOTE(bill): LLVM reserves x18 as the platform register on these by default
-	return build_context.metrics.os == TargetOs_darwin || selected_subtarget == Subtarget_Android;
+	return build_context.metrics.os == TargetOs_darwin || build_context.metrics.os == TargetOs_windows || selected_subtarget == Subtarget_Android;
 }
 gb_internal void asm_call_clobber_families(Asm_arm64 *asm_ctx, Array<String> *families) {
 	for (u32 num = 0; num < 31; num++) {
