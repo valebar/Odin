@@ -782,6 +782,12 @@ gb_global TargetMetrics target_windows_amd64 = {
 	8, 8, AMD64_MAX_ALIGNMENT, 512,
 	str_lit("x86_64-pc-windows-msvc"),
 };
+gb_global TargetMetrics target_windows_arm64 = {
+	TargetOs_windows,
+	TargetArch_arm64,
+	8, 8, 16, 16,
+	str_lit("aarch64-pc-windows-msvc"),
+};
 
 gb_global TargetMetrics target_linux_i386 = {
 	TargetOs_linux,
@@ -995,6 +1001,7 @@ gb_global NamedTargetMetrics named_targets[] = {
 
 	{ str_lit("windows_i386"),        &target_windows_i386   },
 	{ str_lit("windows_amd64"),       &target_windows_amd64  },
+	{ str_lit("windows_arm64"),       &target_windows_arm64  },
 
 	{ str_lit("freebsd_i386"),        &target_freebsd_i386   },
 	{ str_lit("freebsd_amd64"),       &target_freebsd_amd64  },
@@ -1894,7 +1901,11 @@ gb_internal void init_build_context(TargetMetrics *cross_target, Subtarget subta
 
 	#if defined(GB_ARCH_64_BIT)
 		#if defined(GB_SYSTEM_WINDOWS)
-			metrics = &target_windows_amd64;
+			#if defined(GB_CPU_ARM)
+				metrics = &target_windows_arm64;
+			#else
+				metrics = &target_windows_amd64;
+			#endif
 		#elif defined(GB_SYSTEM_OSX)
 			#if defined(GB_CPU_ARM)
 				metrics = &target_darwin_arm64;
@@ -2135,6 +2146,9 @@ gb_internal void init_build_context(TargetMetrics *cross_target, Subtarget subta
 			break;
 		case TargetArch_i386:
 			bc->link_flags = str_lit("/machine:x86 ");
+			break;
+		case TargetArch_arm64:
+			bc->link_flags = str_lit("/machine:arm64 ");
 			break;
 		}
 	} else if (bc->metrics.os == TargetOs_darwin) {
@@ -2477,15 +2491,16 @@ gb_internal bool init_build_paths(String init_filename) {
 			}
 		}
 
-		char const *radlink_lacks = nullptr;
-		if (bc->metrics.arch == TargetArch_i386) {
-			radlink_lacks = "Windows i386";
+		String radlink_lacks = {};
+		if (bc->metrics.arch != TargetArch_amd64) {
+			// NOTE: radlink only links x64 COFF.
+			radlink_lacks = concatenate_strings(ha, str_lit("Windows "), target_arch_names[bc->metrics.arch]);
 		} else if (bc->build_mode == BuildMode_StaticLibrary) {
-			radlink_lacks = "static libraries";
+			radlink_lacks = str_lit("static libraries");
 		}
-		if (radlink_lacks != nullptr) {
+		if (radlink_lacks.len != 0) {
 			if (build_context.linker_choice == Linker_radlink) {
-				gb_printf_err("radlink does not support %s, use -linker:msvc or -linker:lld instead.\n", radlink_lacks);
+				gb_printf_err("radlink does not support %.*s, use -linker:msvc or -linker:lld instead.\n", LIT(radlink_lacks));
 				return false;
 			}
 			if (build_context.linker_choice == Linker_Default) {

@@ -5,6 +5,7 @@ package tests_core
 @(require) import "container"
 @(require) import "crypto/cert_store"
 @(require) import "crypto/x509"
+@(require) import "debug/trace"
 @(require) import "diff"
 @(require) import "dynlib"
 @(require) import "encoding/asn1"
