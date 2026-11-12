@@ -327,6 +327,10 @@ gb_internal lbCallingConventionKind lb_calling_convention_kind(ProcCallingConven
 	if (cc == ProcCC_COM) {
 		cc = lb_com_base_calling_convention();
 	}
+	if (!is_arch_x86() && (cc == ProcCC_StdCall || cc == ProcCC_FastCall)) {
+		// NOTE: "stdcall" and "fastcall" are only distinct on x86, MSVC ignores them elsewhere (e.g. Windows arm64).
+		return lbCallingConvention_C;
+	}
 	return lb_calling_convention_map[cc];
 }
 
