@@ -10,10 +10,11 @@ ANDROID_ABI :: "arm64-v8a" when ODIN_ARCH == .arm64 else "x86_64" when ODIN_ARCH
 @(private)
 LIB :: (
 	     "../lib/android/" + ANDROID_ABI + "/stb_truetype.a" when ODIN_PLATFORM_SUBTARGET == .Android
-	else "../lib/stb_truetype.lib"      when ODIN_OS == .Windows
-	else "../lib/stb_truetype.a"        when ODIN_OS == .Linux || ODIN_OS == .FreeBSD || ODIN_OS == .NetBSD || ODIN_OS == .OpenBSD
-	else "../lib/darwin/stb_truetype.a" when ODIN_OS == .Darwin
-	else "../lib/stb_truetype_wasm.o"   when ODIN_ARCH == .wasm32 || ODIN_ARCH == .wasm64p32
+	else "../lib/windows_arm64/stb_truetype.lib" when ODIN_OS == .Windows && ODIN_ARCH == .arm64
+	else "../lib/stb_truetype.lib"               when ODIN_OS == .Windows
+	else "../lib/stb_truetype.a"                 when ODIN_OS == .Linux || ODIN_OS == .FreeBSD || ODIN_OS == .NetBSD || ODIN_OS == .OpenBSD
+	else "../lib/darwin/stb_truetype.a"          when ODIN_OS == .Darwin
+	else "../lib/stb_truetype_wasm.o"            when ODIN_ARCH == .wasm32 || ODIN_ARCH == .wasm64p32
 	else ""
 )
 
