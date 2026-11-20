@@ -1447,17 +1447,21 @@ gb_internal lbValue lb_emit_call_internal(lbProcedure *p, lbValue value, lbValue
 
 	GB_ASSERT(arg_index == arg_count);
 
-	// NOTE: On Windows arm64, `longjmp` always unwinds the stack to the frame given to `_setjmpex`, which has to
-	// be the stack pointer on entry to the procedure calling it, like clang passes. That cannot be written in Odin,
-	// so it is filled in here for `core:c/libc`'s `setjmp`, whose call must also be known to return twice. A binding
-	// gets it if it takes the frame as a pointer or a pointer sized integer.
-	bool is_windows_arm64_setjmp = false;
-	if (build_context.metrics.os == TargetOs_windows && build_context.metrics.arch == TargetArch_arm64 &&
-	    arg_count == 2 && LLVMIsAFunction(value.value)) {
+	// NOTE: A call to `setjmp` (`core:c/libc` binds it by these names) must be known to return twice, as clang marks it,
+	// or LLVM may e.g. share stack slots between values that are both live once it returns again.
+	//
+	// On Windows arm64, `longjmp` always unwinds the stack to the frame given to `_setjmpex`, which has to be the stack
+	// pointer on entry to the procedure calling it, like clang passes. That cannot be written in Odin, so it is filled
+	// in here, if the binding takes it as a pointer or a pointer sized integer.
+	bool is_setjmp = false;
+	if (LLVMIsAFunction(value.value)) {
 		size_t name_len = 0;
 		char const *name = LLVMGetValueName2(value.value, &name_len);
-		if (make_string(cast(u8 const *)name, name_len) == "_setjmpex") {
-			is_windows_arm64_setjmp = true;
+		String callee_name = make_string(cast(u8 const *)name, name_len);
+		is_setjmp = callee_name == "setjmp" || callee_name == "_setjmp" || callee_name == "_setjmpex" || callee_name == "__setjmp14";
+
+		if (callee_name == "_setjmpex" && arg_count == 2 &&
+		    build_context.metrics.os == TargetOs_windows && build_context.metrics.arch == TargetArch_arm64) {
 			LLVMTypeRef  frame_type = LLVMTypeOf(args[1]);
 			LLVMTypeKind frame_kind = LLVMGetTypeKind(frame_type);
 			if (frame_kind == LLVMPointerTypeKind) {
@@ -1525,7 +1529,7 @@ gb_internal lbValue lb_emit_call_internal(lbProcedure *p, lbValue value, lbValue
 
 		LLVMSetInstructionCallConv(ret, lb_calling_convention_kind(proc_type->Proc.calling_convention));
 
-		if (is_windows_arm64_setjmp) {
+		if (is_setjmp) {
 			LLVMAddCallSiteAttribute(ret, LLVMAttributeIndex_FunctionIndex, lb_create_enum_attribute(p->module->ctx, "returns_twice"));
 		}
 
