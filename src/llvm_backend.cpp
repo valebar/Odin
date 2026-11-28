@@ -84,6 +84,47 @@ gb_internal String get_tune_microarchitecture() {
 	return {};
 }
 
+// Finds the features of `microarch` in the table of the target architecture.
+gb_internal bool find_microarch_table_features(String microarch, String *features) {
+	BuildContext *bc = &build_context;
+
+	int off = 0;
+	for (int i = 0; i < bc->metrics.arch; i += 1) {
+		off += target_microarch_counts[i];
+	}
+
+	for (int i = off; i < off+target_microarch_counts[bc->metrics.arch]; i += 1) {
+		if (microarch_features_list[i].microarch == microarch) {
+			*features = microarch_features_list[i].features;
+			return true;
+		}
+	}
+	return false;
+}
+
+// Appends to `features` each feature of `extra` that `features` neither enables nor disables.
+gb_internal String add_unmentioned_target_features(String features, String extra) {
+	gbString merged = gb_string_make_length(permanent_allocator(), features.text, features.len);
+
+	String_Iterator it = {extra, 0};
+	String str = {};
+	while (string_split_iterator_next(&it, ',', &str)) {
+		if (str.len == 0) {
+			continue;
+		}
+		String plus_str  = concatenate_strings(temporary_allocator(), str_lit("+"), str);
+		String minus_str = concatenate_strings(temporary_allocator(), str_lit("-"), str);
+		if (check_single_target_feature_is_valid(features, str) ||
+		    check_single_target_feature_is_valid(features, plus_str) ||
+		    check_single_target_feature_is_valid(features, minus_str)) {
+			continue;
+		}
+		merged = gb_string_appendc(merged, ",");
+		merged = gb_string_append_length(merged, str.text, str.len);
+	}
+	return make_string(cast(u8 *)merged, gb_string_length(merged));
+}
+
 gb_internal String get_default_features() {
 	BuildContext *bc = &build_context;
 
@@ -99,13 +140,16 @@ gb_internal String get_default_features() {
 				bc->target_features_string = features;
 			}
 
+			// NOTE: The host string can leave out features the host CPU always has, which LLVM then takes from the CPU name.
+			// On Windows arm64, LLVM names the CPU `generic` and lists only the optional extensions, without `neon` or `fp-armv8`.
+			// What Odin sees (`has_target_feature`, `-target-features:?`) also gets the features of the CPU's table row that the
+			// host string does not mention. LLVM is still given only the host string, as it applies the CPU's features itself.
+			String cpu_features = {};
+			if (find_microarch_table_features(get_final_microarchitecture(), &cpu_features)) {
+				return add_unmentioned_target_features(features, cpu_features);
+			}
 			return features;
 		}
-	}
-
-	int off = 0;
-	for (int i = 0; i < bc->metrics.arch; i += 1) {
-		off += target_microarch_counts[i];
 	}
 
 	String microarch = get_final_microarchitecture();
@@ -129,10 +173,9 @@ gb_internal String get_default_features() {
 		}
 	}
 
-	for (int i = off; i < off+target_microarch_counts[bc->metrics.arch]; i += 1) {
-		if (microarch_features_list[i].microarch == microarch) {
-			return microarch_features_list[i].features;
-		}
+	String cpu_features = {};
+	if (find_microarch_table_features(microarch, &cpu_features)) {
+		return cpu_features;
 	}
 
 	if (is_native) {
