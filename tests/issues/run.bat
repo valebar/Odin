@@ -8,6 +8,13 @@ set COMMON=-define:ODIN_TEST_FANCY=false -vet -strict-style -ignore-unused-defin
 set ODIN=..\..\..\odin
 set ODIN_FULL=%CD%\..\..\..\odin.exe
 
+rem ODIN_ARM64 is set by run_tests.bat, or read here from the machine field of odin.exe's PE header when this is run on its own.
+if not defined ODIN_ARM64 (
+	for /f %%m in ('powershell -NoProfile -Command "$b = [IO.File]::ReadAllBytes('..\..\..\odin.exe'); [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 0x3C) + 4)" 2^>NUL') do (
+		if "%%m" == "43620" set ODIN_ARM64=1
+	)
+)
+
 @echo on
 
 @rem #########################################################################################################
@@ -306,14 +313,23 @@ fc /b pr_7848.cbor pr_7848_again.cbor > nul || exit /b
 
 %ODIN% test "..\test_issue_sysv_abi" %COMMON% || exit /b
 
+@rem This checks the x64 Win64 ABI, so it targets windows_amd64 on any host (Windows on ARM runs the test through emulation,
+@rem and the test skips its AVX2 part when the CPU has no AVX2). MSVC builds the C side for the host, so it is skipped with MSVC on arm64.
+@set WIDE_VECTOR_C=
 @if "%ODIN_TESTS_NO_CLANG%" == "" (
-	clang -c "..\test_issue_win64_wide_vector_args\test_issue_win64_wide_vector_args.c" -o test_issue_win64_wide_vector_args_c.o -mavx2 || exit /b
-) else (
+	clang --target=x86_64-pc-windows-msvc -c "..\test_issue_win64_wide_vector_args\test_issue_win64_wide_vector_args.c" -o test_issue_win64_wide_vector_args_c.o -mavx2 || exit /b
+	set WIDE_VECTOR_C=1
+) else if not defined ODIN_ARM64 (
 	cl -c "..\test_issue_win64_wide_vector_args\test_issue_win64_wide_vector_args.c" /Fo:test_issue_win64_wide_vector_args_c.o /arch:AVX2 || exit /b
+	set WIDE_VECTOR_C=1
+) else (
+	@echo Skipping test_issue_win64_wide_vector_args: MSVC builds its C side for the arm64 host
 )
 
-%ODIN% test "..\test_issue_win64_wide_vector_args" %COMMON% || exit /b
-%ODIN% test "..\test_issue_win64_wide_vector_args" %COMMON% -microarch:haswell || exit /b
+@if defined WIDE_VECTOR_C (
+	%ODIN% test "..\test_issue_win64_wide_vector_args" -target:windows_amd64 %COMMON% || exit /b
+	%ODIN% test "..\test_issue_win64_wide_vector_args" -target:windows_amd64 %COMMON% -microarch:haswell || exit /b
+)
 if exist issue_7990 rmdir /S /Q issue_7990
 mkdir issue_7990\test_issue_7990\build
 mkdir issue_7990\test_issue_7990\deep\build
