@@ -426,6 +426,56 @@ jobs:
           cd tests\documentation
           call build.bat
 
+  # Windows on ARM. build.bat sets up MSVC itself, and odin.exe finds MSVC on its own, so the steps don't call vcvars.
+  # run_tests.bat skips what doesn't apply to arm64: the address sanitizer, the vendor libraries that are only bundled
+  # as x64 builds, and the vectorcall ABI corpus.
+  build_windows_arm64:
+    name: Windows arm64 Build, Check, and Test
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    env:
+      ODIN_BUILD_ARCH: arm64
+    steps:
+      - uses: actions/checkout@v7
+      - name: Cache the arm64 LLVM-C
+        uses: actions/cache@v6
+        with:
+          path: bin/llvm/windows-arm64
+          key: windows-arm64-llvm-c-${{ hashFiles('misc/get_llvm_windows_arm64.bat') }}
+      - name: build Odin
+        shell: cmd
+        run: call build.bat release
+      - name: Odin version
+        run: ./odin version
+      - name: Odin report
+        run: ./odin report
+      - name: Odin run
+        run: ./odin run examples/demo
+      - name: Odin run -debug
+        run: ./odin run examples/demo -debug -vet -vet-tabs -strict-style -vet-style -warnings-as-errors -disallow-do
+      - name: Put clang on PATH
+        shell: cmd
+        run: where /Q clang || echo C:\Program Files\LLVM\bin>>"%GITHUB_PATH%"
+      - name: Tests
+        shell: cmd
+        run: call run_tests.bat
+      - name: Big integer cutoff tests
+        shell: cmd
+        run: |
+          odin test tests/core/math/big_cutoffs -vet -vet-tabs -strict-style -vet-style -warnings-as-errors -disallow-do -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:MATH_BIG_MUL_KARATSUBA_CUTOFF=0 -define:MATH_BIG_SQR_KARATSUBA_CUTOFF=0 -define:MATH_BIG_MUL_TOOM_CUTOFF=2 -define:MATH_BIG_SQR_TOOM_CUTOFF=2 -define:MATH_BIG_FACTORIAL_BINARY_SPLIT_CUTOFF=0 || exit /b 1
+          odin test tests/core/math/big_cutoffs -vet -vet-tabs -strict-style -vet-style -warnings-as-errors -disallow-do -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:MATH_BIG_MUL_KARATSUBA_CUTOFF=4 -define:MATH_BIG_SQR_KARATSUBA_CUTOFF=4 -define:MATH_BIG_MUL_TOOM_CUTOFF=9 -define:MATH_BIG_SQR_TOOM_CUTOFF=9 -define:MATH_BIG_FACTORIAL_BINARY_SPLIT_CUTOFF=40
+      - name: JSON user (un)marshaler tests
+        shell: cmd
+        run: odin test tests/core/encoding/json/user_unmarshaler -vet -vet-tabs -strict-style -vet-style -warnings-as-errors -disallow-do -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+      - name: Check benchmarks
+        shell: cmd
+        run: odin check tests/benchmark -vet -strict-style -no-entry-point
+      - name: Odin documentation tests
+        shell: cmd
+        run: |
+          cd tests\documentation
+          call build.bat
+
   build_linux_riscv64:
     runs-on: ubuntu-latest
     name: Linux riscv64 (emulated) Build, Check and Test
