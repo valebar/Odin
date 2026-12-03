@@ -1,0 +1,142 @@
+name: Windows arm64 release
+
+# Builds the releases of odin-lang/Odin for Windows on ARM: each release with the commits of the windows-arm64 branch
+# on top. Each build is published as a release of this repository named after the upstream release, e.g. dev-2026-12
+# becomes dev-2026-12-windows-arm64 with odin-windows-arm64-dev-2026-12.zip.
+#
+# The daily run builds upstream's latest release once. A manual run builds any release tag that is given to it.
+# Scheduled runs only start from the repository's default branch.
+
+on:
+  schedule:
+    - cron: 0 6 * * *
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The odin-lang/Odin release tag to build, e.g. dev-2026-12 (default is its latest release)
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency: windows-arm64-release
+
+jobs:
+  find_release:
+    name: Find the release to build
+    if: github.repository != 'odin-lang/Odin'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.find.outputs.tag }}
+      latest: ${{ steps.find.outputs.latest }}
+      build: ${{ steps.find.outputs.build }}
+    steps:
+      - name: Find the release to build
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          latest_tag=$(gh release view --repo odin-lang/Odin --json tagName --jq .tagName)
+          tag=${INPUT_TAG:-$latest_tag}
+          if ! [[ "$tag" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::'$tag' is not a release tag"
+            exit 1
+          fi
+          gh release view "$tag" --repo odin-lang/Odin --json tagName > /dev/null
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "latest=$([ "$tag" = "$latest_tag" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag-windows-arm64" --repo "$GITHUB_REPOSITORY" --json tagName > /dev/null 2>&1; then
+            echo "$tag-windows-arm64 is already released"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Building $tag"
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build ${{ needs.find_release.outputs.tag }} for Windows arm64
+    needs: find_release
+    if: needs.find_release.outputs.build == 'true'
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    env:
+      ODIN_BUILD_ARCH: arm64
+      TAG: ${{ needs.find_release.outputs.tag }}
+      RELEASE_TAG: ${{ needs.find_release.outputs.tag }}-windows-arm64
+      PACKAGE: odin-windows-arm64-${{ needs.find_release.outputs.tag }}
+    steps:
+      # The vendor libraries in the package come from Git LFS
+      - uses: actions/checkout@v7
+        with:
+          ref: windows-arm64
+          fetch-depth: 0
+          lfs: true
+
+      - name: Put the windows-arm64 commits on top of the release
+        shell: bash
+        run: |
+          git fetch --no-tags https://github.com/odin-lang/Odin.git +master:refs/remotes/upstream/master "+refs/tags/$TAG:refs/tags/$TAG"
+          # The commits get the date of the release, which build.bat names the compiler's version after (dev-YYYY-MM)
+          export GIT_COMMITTER_DATE="$(git log -1 --format=%cI "$TAG")"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rebase --onto "$TAG" upstream/master
+          git log --oneline "$TAG^..HEAD"
+          {
+            echo "The Windows arm64 build of [odin-lang/Odin $TAG](https://github.com/odin-lang/Odin/releases/tag/$TAG), with these commits on top:"
+            echo
+            git log --reverse --format='* %s (%h)' "$TAG..HEAD"
+          } > release-notes.md
+
+      - name: Cache the arm64 LLVM-C
+        uses: actions/cache@v6
+        with:
+          path: bin/llvm/windows-arm64
+          key: windows-arm64-llvm-c-${{ hashFiles('misc/get_llvm_windows_arm64.bat') }}
+      - name: build Odin
+        shell: cmd
+        run: call build.bat release
+      - name: Odin version
+        run: ./odin version
+      - name: Odin report
+        run: ./odin report
+
+      # Packaged before the tests run, so that nothing they write ends up in it
+      - name: Package
+        run: |
+          $dist = "dist\$env:PACKAGE"
+          New-Item -ItemType Directory $dist | Out-Null
+          Copy-Item odin.exe, LICENSE $dist
+          # The arm64 LLVM-C.dll goes next to odin.exe, which loads it from there when there is no bin\llvm\windows-arm64 (see src/main.cpp)
+          Copy-Item bin\llvm\windows-arm64\LLVM-C.dll $dist
+          foreach ($dir in 'shared', 'base', 'core', 'vendor', 'bin', 'examples') {
+            Copy-Item $dir $dist -Recurse -Force
+          }
+          Remove-Item -Recurse "$dist\bin\llvm\windows-arm64"
+          Remove-Item "$dist\bin\llvm\windows\LLVM-C.lib"
+          & "$env:SystemRoot\System32\tar.exe" -a -c -f "dist\$env:PACKAGE.zip" -C dist $env:PACKAGE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Odin run, from the package
+        shell: cmd
+        run: |
+          dist\%PACKAGE%\odin.exe version || exit /b 1
+          dist\%PACKAGE%\odin.exe run dist\%PACKAGE%\examples\demo -out:dist\demo.exe
+
+      - name: Put clang on PATH
+        shell: cmd
+        run: where /Q clang || echo C:\Program Files\LLVM\bin>>"%GITHUB_PATH%"
+      - name: Tests
+        shell: cmd
+        run: call run_tests.bat
+
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ needs.find_release.outputs.latest }}
+        run: |
+          git tag "$RELEASE_TAG"
+          git push origin "refs/tags/$RELEASE_TAG"
+          gh release create "$RELEASE_TAG" "dist/$PACKAGE.zip" --repo "$GITHUB_REPOSITORY" --verify-tag --latest="$LATEST" --title "$TAG for Windows arm64" --notes-file release-notes.md
