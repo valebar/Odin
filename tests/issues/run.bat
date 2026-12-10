@@ -52,7 +52,8 @@ if not defined ODIN_ARM64 (
 %ODIN% check "..\test_issue_6484" -no-entry-point %COMMON% || exit /b
 %ODIN% check "..\test_issue_6874" %COMMON% 2>&1 | find /c "Error:" | findstr /x "1" || exit /b
 %ODIN% check "..\test_issue_6979" -no-entry-point %COMMON% || exit /b
-%ODIN% check "..\test_issue_7662" %COMMON% || exit /b
+@rem vendor:sdl3 only bundles x64 builds for Windows, so this targets windows_amd64 on any host
+%ODIN% check "..\test_issue_7662" -target:windows_amd64 %COMMON% || exit /b
 %ODIN% check "..\test_issue_7012" -no-entry-point %COMMON% || exit /b
 %ODIN% check "..\test_issue_soa_no_rtti" -target:freestanding_amd64_sysv -no-rtti -no-entry-point %COMMON% || exit /b
 %ODIN% check "..\test_issue_soa_field_unroll" %COMMON% 2>&1 | find /c "Error:" | findstr /x "1" || exit /b

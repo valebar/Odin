@@ -95,7 +95,8 @@ when !testing.INLINE {
 	@test
 	test_array_bounds_trap_signal :: proc(t: ^testing.T) {
 		// A trap is `brk` on arm64, which raises SIGTRAP, and an illegal instruction elsewhere, which raises SIGILL.
-		when ODIN_ARCH == .arm64 {
+		// Windows reports the `brk` of a trap on arm64 as an illegal instruction as well.
+		when ODIN_ARCH == .arm64 && ODIN_OS != .Windows {
 			testing.expect_signal(t, posix.SIGTRAP)
 		} else {
 			testing.expect_signal(t, libc.SIGILL)
