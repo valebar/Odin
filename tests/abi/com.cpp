@@ -9,14 +9,25 @@
 // `com.odin` has the same interface and the same formulas.
 
 #if defined(_MSC_VER)
-	#include <xmmintrin.h>
+	#if defined(_M_ARM64)
+		#include <arm_neon.h>
+		typedef float32x4_t V4;
+		static V4    make_v4(float s)   { float f[4] = {s, s+1, s+2, s+3}; return vld1q_f32(f); }
+		static float v4_at(V4 v, int i) { return v.n128_f32[i]; }
+	#else
+		#include <xmmintrin.h>
+		typedef __m128 V4;
+		static V4    make_v4(float s)   { return _mm_setr_ps(s, s+1, s+2, s+3); }
+		static float v4_at(V4 v, int i) { return v.m128_f32[i]; }
+	#endif
 	#define STDMETHODCALLTYPE __stdcall
 	#define NOVTABLE          __declspec(novtable)
-	typedef __m128 V4;
 #else
 	#define STDMETHODCALLTYPE
 	#define NOVTABLE
 	typedef float V4 __attribute__((vector_size(16)));
+	static V4    make_v4(float s)   { return V4{s, s+1, s+2, s+3}; }
+	static float v4_at(V4 v, int i) { return v[i]; }
 #endif
 
 struct S1  { unsigned char a; };
@@ -68,24 +79,6 @@ struct NOVTABLE IComTest {
 	virtual M4        STDMETHODCALLTYPE get_m4 (int seed) { return {}; }
 #endif
 };
-
-static V4 make_v4(float s) {
-	V4 v;
-#if defined(_MSC_VER)
-	v = _mm_setr_ps(s, s+1, s+2, s+3);
-#else
-	v = V4{s, s+1, s+2, s+3};
-#endif
-	return v;
-}
-
-static float v4_at(V4 v, int i) {
-#if defined(_MSC_VER)
-	return v.m128_f32[i];
-#else
-	return v[i];
-#endif
-}
 
 struct ComTest : IComTest {
 	int value = 0;
