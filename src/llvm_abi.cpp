@@ -112,6 +112,8 @@ struct lbFunctionType {
 	// MSVC passes it after `this` to a C++ method, see `lb_com_method_return`.
 	// Thank you Microsoft for this wonderful set of inconsistencies /s
 	bool             ret_after_first_arg;
+	// The hidden return pointer is a plain parameter, which the procedure returns, see `lb_com_method_return`.
+	bool             ret_ptr_returned;
 };
 
 gb_internal gbAllocator lb_function_type_args_allocator(void) {
@@ -255,7 +257,7 @@ gb_internal LLVMTypeRef lb_function_type_to_llvm_raw(lbFunctionType *ft, bool is
 		}
 	} else if (ft->ret.kind == lbArg_Indirect) {
 		offset += 1;
-		ret = LLVMVoidTypeInContext(ft->ctx);
+		ret = ft->ret_ptr_returned ? LLVMPointerTypeInContext(ft->ctx, 0) : LLVMVoidTypeInContext(ft->ctx);
 	} else if (ft->ret.kind == lbArg_Ignore) {
 		ret = LLVMVoidTypeInContext(ft->ctx);
 	}
@@ -3037,12 +3039,18 @@ namespace lbAbiArm64 {
 		if (size == 0) {
 			return lb_arg_type_direct(type, LLVMStructTypeInContext(c, nullptr, 0, false), nullptr, nullptr);
 		}
-		// Like clang, a 16 byte aligned composite is passed as an `i128`, so it starts in an even register.
-		i64 unit  = type_align_of(ptype) >= 16 ? 16 : 8;
-		i64 count = align_formula(size, unit) / unit;
-		LLVMTypeRef unit_type = LLVMIntTypeInContext(c, cast(unsigned)(unit*8));
-		LLVMTypeRef cast_type = count == 1 ? unit_type : llvm_array_type(unit_type, cast(unsigned)count);
-		return lb_arg_type_direct(type, cast_type, nullptr, nullptr);
+		// One word is passed as an `i64` and, like clang, a 16 byte aligned composite as an `i128`, so it starts in an
+		// even register.
+		if (size <= 8 || type_align_of(ptype) >= 16) {
+			return lb_arg_type_direct(type, LLVMIntTypeInContext(c, size <= 8 ? 64 : 128), nullptr, nullptr);
+		}
+		// Two words are passed as two parameters: when only x7 is left MSVC passes the first word in it and the
+		// second on the stack, but LLVM keeps the words of one parameter together.
+		LLVMTypeRef i64_type = LLVMIntTypeInContext(c, 64);
+		LLVMTypeRef words[2] = {i64_type, i64_type};
+		lbArgType arg = lb_arg_type_direct(type, LLVMStructTypeInContext(c, words, 2, false), nullptr, nullptr);
+		arg.expand = true;
+		return arg;
 	}
 
 	gb_internal Array<lbArgType> compute_arg_types(LLVMContextRef c, LLVMTypeRef *arg_types, unsigned arg_count, Type* original_type) {
@@ -3996,6 +4004,11 @@ gb_internal void lb_com_method_return(lbModule *m, lbFunctionType *ft, LLVMTypeR
 		return;
 	}
 	
+	// NOTE: A vector only comes back through the pointer on x86, where MSVC's `__m128` is a union.
+	// On arm64 MSVC returns `float32x4_t` in v0.
+	if (!is_arch_x86() && lb_is_type_kind(return_type, LLVMVectorTypeKind)) {
+		return;
+	}
 	if (!lb_is_type_kind(return_type, LLVMStructTypeKind) &&
 	    !lb_is_type_kind(return_type, LLVMArrayTypeKind) &&
 	    !lb_is_type_kind(return_type, LLVMVectorTypeKind)) {
@@ -4005,6 +4018,14 @@ gb_internal void lb_com_method_return(lbModule *m, lbFunctionType *ft, LLVMTypeR
 	GB_ASSERT(ft->args.count > 0 && ft->args[0].kind == lbArg_Direct && lb_arg_param_count(&ft->args[0]) == 1);
 	ft->ret = lb_arg_type_indirect(return_type, lb_create_enum_attribute_with_type(m->ctx, "sret", return_type));
 	ft->ret_after_first_arg = true;
+	if (!is_arch_x86()) {
+		// NOTE: The callee also returns the pointer, which LLVM does itself for an `sret` only on x86. On arm64 it does
+		// so only for an `inreg sret`, and only with SelectionDAG: GlobalISel and FastISel (-o:none and -o:minimal)
+		// leave it out. Without `sret` the pointer is an argument like any other, in x1 after `this`, as MSVC passes
+		// it, and returning it puts it in x0.
+		ft->ret.attribute = nullptr;
+		ft->ret_ptr_returned = true;
+	}
 }
 
 gb_internal LB_ABI_INFO(lb_get_abi_info) {

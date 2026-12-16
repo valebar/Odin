@@ -67,6 +67,66 @@ c_vararg_windows_arm64_composites :: proc(t: ^testing.T) {
 	testing.expect_value(t, c_vararg_named_hfa(C_Vararg_Hfa{1, 2}, f64(4)), f64(7))
 }
 
+C_Vararg_Split :: struct {
+	words:     [6]i64,
+	wide_next: bool, // whether `wide` or `pair` follows the words
+	pair:      C_Vararg_Pair,
+	wide:      C_Vararg_Wide,
+	last:      i64,
+}
+
+c_vararg_read_split :: proc "c" (out: ^C_Vararg_Split, #c_vararg args: ..any) {
+	list: c.va_list
+	intrinsics.c_va_start(&list, args)
+	defer intrinsics.c_va_end(&list)
+	for &word in out.words {
+		word = intrinsics.c_va_arg(&list, i64)
+	}
+	if out.wide_next {
+		out.wide = intrinsics.c_va_arg(&list, C_Vararg_Wide)
+	} else {
+		out.pair = intrinsics.c_va_arg(&list, C_Vararg_Pair)
+	}
+	out.last = intrinsics.c_va_arg(&list, i64)
+}
+
+C_Vararg_Read       :: proc "c" (out: ^C_Vararg_Split, #c_vararg args: ..any)
+C_Vararg_Named_Pair :: proc "c" (out: ^C_Vararg_Split, w1, w2, w3, w4, w5, w6: i64, pair: C_Vararg_Pair, #c_vararg args: ..any)
+
+c_vararg_named_pair :: proc "c" (out: ^C_Vararg_Split, w1, w2, w3, w4, w5, w6: i64, pair: C_Vararg_Pair, #c_vararg args: ..any) {
+	list: c.va_list
+	intrinsics.c_va_start(&list, args)
+	defer intrinsics.c_va_end(&list)
+	out.words = {w1, w2, w3, w4, w5, w6}
+	out.pair  = pair
+	out.last  = intrinsics.c_va_arg(&list, i64)
+}
+
+@(test)
+c_vararg_windows_arm64_split :: proc(t: ^testing.T) {
+	words := [6]i64{1, 2, 3, 4, 5, 6}
+	want  := C_Vararg_Split{words = words, pair = {0.5, -9}, last = 77}
+
+	// `out` is in x0 and the words in x1 to x6, so only x7 is left: pair is split between x7 and the stack.
+	v: C_Vararg_Split
+	c_vararg_read_split(&v, i64(1), i64(2), i64(3), i64(4), i64(5), i64(6), C_Vararg_Pair{0.5, -9}, i64(77))
+	testing.expect_value(t, v, want)
+
+	// A 16 byte aligned composite is never split: it skips x7 and starts on the stack.
+	w := C_Vararg_Split{wide_next = true}
+	c_vararg_read_split(&w, i64(1), i64(2), i64(3), i64(4), i64(5), i64(6), C_Vararg_Wide{i128(1) << 100 | 7}, i64(88))
+	testing.expect_value(t, w, C_Vararg_Split{words = words, wide_next = true, wide = {i128(1) << 100 | 7}, last = 88})
+
+	// A named pair is split the same way, which a call with all of it variadic shows from either side.
+	n: C_Vararg_Split
+	(C_Vararg_Named_Pair)(rawptr(c_vararg_read_split))(&n, 1, 2, 3, 4, 5, 6, {0.5, -9}, i64(77))
+	testing.expect_value(t, n, want)
+
+	m: C_Vararg_Split
+	(C_Vararg_Read)(rawptr(c_vararg_named_pair))(&m, i64(1), i64(2), i64(3), i64(4), i64(5), i64(6), C_Vararg_Pair{0.5, -9}, i64(77))
+	testing.expect_value(t, m, want)
+}
+
 C_Vararg_V4 :: #simd[4]f32
 C_Vararg_V2 :: #simd[2]f32
 

@@ -3573,6 +3573,15 @@ gb_internal LLVMValueRef lb_load_by_elements(lbProcedure *p, LLVMTypeRef type, L
 	return res;
 }
 
+// Returns from a procedure whose result went through the hidden pointer, which some also return, see `lb_com_method_return`
+gb_internal void lb_build_indirect_return(lbProcedure *p) {
+	if (p->abi_function_type->ret_ptr_returned) {
+		LLVMBuildRet(p->builder, p->return_ptr.addr.value);
+	} else {
+		LLVMBuildRetVoid(p->builder);
+	}
+}
+
 gb_internal void lb_build_return_stmt_internal(lbProcedure *p, lbValue res, TokenPos pos) {
 	lbFunctionType *ft = lb_get_function_type(p->module, p->type);
 	bool return_by_pointer = ft->ret.kind == lbArg_Indirect;
@@ -3601,7 +3610,7 @@ gb_internal void lb_build_return_stmt_internal(lbProcedure *p, lbValue res, Toke
 		// Check for terminator in the defer stmts
 		LLVMValueRef instr = LLVMGetLastInstruction(p->curr_block->block);
 		if (!lb_is_instr_terminating(instr)) {
-			LLVMBuildRetVoid(p->builder);
+			lb_build_indirect_return(p);
 		}
 	} else {
 		LLVMValueRef ret_val = res.value;
@@ -3703,7 +3712,7 @@ gb_internal void lb_build_return_stmt(lbProcedure *p, Slice<Ast *> const &return
 					// lifetime ends are emitted in lb_emit_defer_stmts,
 					// but no defers run on this path, so call it explicitly
 					lb_emit_lifetime_ends(p, lbDeferExit_Return, nullptr);
-					LLVMBuildRetVoid(p->builder);
+					lb_build_indirect_return(p);
 					return;
 				}
 			}
@@ -3716,7 +3725,7 @@ gb_internal void lb_build_return_stmt(lbProcedure *p, Slice<Ast *> const &return
 						lb_emit_defer_stmts(p, lbDeferExit_Return, nullptr, pos);
 						LLVMValueRef instr = LLVMGetLastInstruction(p->curr_block->block);
 						if (!lb_is_instr_terminating(instr)) {
-							LLVMBuildRetVoid(p->builder);
+							lb_build_indirect_return(p);
 						}
 						return;
 					}
@@ -3814,7 +3823,7 @@ gb_internal void lb_build_return_stmt(lbProcedure *p, Slice<Ast *> const &return
 				lb_addr_store(p, p->return_ptr, result_values[result_values.count-1]);
 
 				lb_emit_defer_stmts(p, lbDeferExit_Return, nullptr, pos);
-				LLVMBuildRetVoid(p->builder);
+				lb_build_indirect_return(p);
 				return;
 			} else {
 				return lb_build_return_stmt_internal(p, result_values[result_values.count-1], pos);
@@ -3838,7 +3847,7 @@ gb_internal void lb_build_return_stmt(lbProcedure *p, Slice<Ast *> const &return
 					lb_emit_store(p, result_eps[i], result_values[i]);
 				}
 				lb_emit_defer_stmts(p, lbDeferExit_Return, nullptr, pos);
-				LLVMBuildRetVoid(p->builder);
+				lb_build_indirect_return(p);
 				return;
 			}
 

@@ -463,7 +463,8 @@ jobs:
           cd tests\documentation
           call build.bat
 
-  # Windows on ARM. build.bat sets up MSVC itself, and odin.exe finds MSVC on its own, so the steps don't call vcvars.
+  # Windows on ARM. build.bat sets up MSVC itself, and odin.exe finds MSVC on its own, so only the tests step sets up the
+  # MSVC environment, for the COM test of tests\abi\run.bat, which builds C++ with cl.
   # run_tests.bat skips what doesn't apply to arm64: the address sanitizer, the vendor libraries that are only bundled
   # as x64 builds, and the vectorcall ABI corpus.
   build_windows_arm64:
@@ -495,7 +496,11 @@ jobs:
         run: where /Q clang || echo C:\Program Files\LLVM\bin>>"%GITHUB_PATH%"
       - name: Tests
         shell: cmd
-        run: call run_tests.bat
+        run: |
+          for /f "tokens=*" %%i in ('"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath') do set "VS=%%i"
+          set __VSCMD_ARG_NO_LOGO=1
+          call "%VS%\Common7\Tools\vsdevcmd.bat" -arch=arm64 -host_arch=arm64 || exit /b 1
+          call run_tests.bat
       - name: Big integer cutoff tests
         shell: cmd
         run: |

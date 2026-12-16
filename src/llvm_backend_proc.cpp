@@ -2466,7 +2466,9 @@ gb_internal lbValue lb_emit_call_internal(lbProcedure *p, lbValue value, lbValue
 
 		if (return_ptr.value != nullptr) {
 			LLVMAttributeIndex index = LLVMAttributeIndex_FirstArgIndex + return_ptr_index;
-			LLVMAddCallSiteAttribute(ret, index, lb_create_enum_attribute_with_type(p->module->ctx, "sret", LLVMTypeOf(args[return_ptr_index])));
+			if (ft->ret.attribute != nullptr) {
+				LLVMAddCallSiteAttribute(ret, index, lb_create_enum_attribute_with_type(p->module->ctx, "sret", LLVMTypeOf(args[return_ptr_index])));
+			}
 
 			// NOTE(bill): An Odin callee sees its result slot only as its own local.
 			// No valid pointer to the slot outlives the call.
@@ -2608,19 +2610,28 @@ gb_internal lbValue lb_emit_conjugate(lbProcedure *p, lbValue val, Type *type) {
 	return lb_emit_load(p, res);
 }
 
-// The variadic part of a call has no lbFunctionType, so its composites are coerced here, see
-// `lbAbiArm64::windows_variadic_composite`.
-gb_internal lbValue lb_emit_windows_arm64_variadic_arg(lbProcedure *p, lbValue x) {
+// The variadic part of a call has no lbFunctionType, so its composites are coerced here, the way
+// `lbAbiArm64::windows_variadic_composite` coerces the named ones.
+gb_internal void lb_add_windows_arm64_variadic_arg(lbProcedure *p, Array<lbValue> *args, lbValue x) {
 	LLVMTypeRef type = lb_type(p->module, x.type);
 	if (lbAbiArm64::is_windows_variadic_register(type)) {
-		return x;
+		array_add(args, x);
+		return;
 	}
 	lbArgType arg = lbAbiArm64::windows_variadic_composite(p->module->ctx, type, x.type);
 	if (arg.kind == lbArg_Indirect) {
-		return lb_copy_value_to_ptr(p, x, x.type, gb_max(type_align_of(x.type), 8));
+		array_add(args, lb_copy_value_to_ptr(p, x, x.type, gb_max(type_align_of(x.type), 8)));
+		return;
 	}
 	x.value = OdinLLVMBuildTransmute(p, x.value, arg.cast_type);
-	return x;
+	if (!arg.expand) {
+		array_add(args, x);
+		return;
+	}
+	unsigned n = lb_arg_value_param_count(&arg);
+	for (unsigned k = 0; k < n; k++) {
+		array_add(args, lbValue{LLVMBuildExtractValue(p->builder, x.value, k, ""), t_uintptr});
+	}
 }
 
 gb_internal lbValue lb_emit_call(lbProcedure *p, lbValue value, Array<lbValue> const &args, ProcInlining inlining, ProcTailing tailing, lbValue *result_dsts) {
@@ -2751,12 +2762,12 @@ gb_internal lbValue lb_emit_call(lbProcedure *p, lbValue value, Array<lbValue> c
 
 		if (is_c_vararg) {
 			bool windows_arm64 = build_context.metrics.os == TargetOs_windows && build_context.metrics.arch == TargetArch_arm64;
-			for (isize i = processed_args.count; i < args.count; i++) {
-				lbValue arg = args[i];
+			for (isize i = param_count; i < args.count; i++) {
 				if (windows_arm64) {
-					arg = lb_emit_windows_arm64_variadic_arg(p, arg);
+					lb_add_windows_arm64_variadic_arg(p, &processed_args, args[i]);
+				} else {
+					array_add(&processed_args, args[i]);
 				}
-				array_add(&processed_args, arg);
 			}
 		}
 
