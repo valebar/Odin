@@ -1179,6 +1179,10 @@ gb_internal bool is_arch_x86(void) {
 	return false;
 }
 
+gb_internal bool is_windows_arm64(void) {
+	return build_context.metrics.os == TargetOs_windows && build_context.metrics.arch == TargetArch_arm64;
+}
+
 // TODO(bill): OS dependent versions for the BuildContext
 // join_path
 // is_dir

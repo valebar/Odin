@@ -133,7 +133,7 @@ gb_internal bool mc_msvc_toolset_paths(String toolset_dir, String *exe_path, Str
 		return false;
 	}
 
-	String root = string_ends_with(toolset_dir, str_lit("\\")) ? substring(toolset_dir, 0, toolset_dir.len-1) : toolset_dir;
+	String root = path_trim_trailing_separators(toolset_dir);
 
 	String exe = {};
 	String hosts[2] = {mc_msvc_host_dir(), str_lit("x64")};

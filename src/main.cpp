@@ -81,12 +81,16 @@ gb_internal FARPROC WINAPI odin_llvm_delay_load_hook(unsigned notify, PDelayLoad
 		isize room = gb_count_of(path) - (dir_end+1 - path);
 		for (wchar_t const *candidate : candidates) {
 			isize n = cast(isize)wcslen(candidate) + 1;
-			if (llvm == nullptr && n <= room) {
-				gb_memcopy(dir_end+1, candidate, n*gb_size_of(wchar_t));
-				llvm = LoadLibraryExW(path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-				if (llvm == nullptr && first_error == 0) {
-					first_error = GetLastError();
-				}
+			if (n > room) {
+				continue;
+			}
+			gb_memcopy(dir_end+1, candidate, n*gb_size_of(wchar_t));
+			llvm = LoadLibraryExW(path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+			if (llvm != nullptr) {
+				break;
+			}
+			if (first_error == 0) {
+				first_error = GetLastError();
 			}
 		}
 	} else {

@@ -250,15 +250,6 @@ gb_internal void lb_add_procedure_debug_info(lbModule *m, lbProcedure *p, String
 	lb_set_llvm_metadata(m, p, p->debug_info);
 }
 
-// NOTE: Fast stack walks on Windows arm64, such as `RtlCaptureStackBackTrace` (`core:debug/trace`) and ETW, follow
-// the chain of frame records that x29 points to rather than the unwind tables, and the ABI requires that chain.
-// LLVM leaves the frame records out unless asked, as clang does by default, which left every procedure out of them.
-gb_internal void lb_add_frame_record_attribute(lbModule *m, LLVMValueRef proc_value) {
-	if (build_context.metrics.os == TargetOs_windows && build_context.metrics.arch == TargetArch_arm64) {
-		lb_add_attribute_to_proc_with_string(m, proc_value, str_lit("frame-pointer"), str_lit("non-leaf"));
-	}
-}
-
 gb_internal lbProcedure *lb_create_procedure(lbModule *m, Entity *entity, bool ignore_body) {
 	GB_ASSERT(entity != nullptr);
 	GB_ASSERT(entity->kind == Entity_Procedure);
@@ -401,10 +392,6 @@ gb_internal lbProcedure *lb_create_procedure(lbModule *m, Entity *entity, bool i
 
 	if (!entity->Procedure.is_foreign && build_context.disable_red_zone) {
 		lb_add_attribute_to_proc(m, p->value, "noredzone");
-	}
-
-	if (!entity->Procedure.is_foreign) {
-		lb_add_frame_record_attribute(m, p->value);
 	}
 
 	switch (p->inlining) {
@@ -646,7 +633,6 @@ gb_internal lbProcedure *lb_create_dummy_procedure(lbModule *m, String link_name
 	Type *pt = p->type;
 	LLVMSetFunctionCallConv(p->value, lb_calling_convention_kind(pt->Proc.calling_convention));
 	lb_add_function_type_attributes(p->value, lb_get_function_type(m, p->type), pt->Proc.calling_convention);
-	lb_add_frame_record_attribute(m, p->value);
 	lbValue proc_value = {p->value, p->type};
 	lb_add_member(m, p->name, proc_value);
 	lb_add_procedure_value(m, p);
@@ -2381,14 +2367,13 @@ gb_internal lbValue lb_emit_call_internal(lbProcedure *p, lbValue value, lbValue
 		String callee_name = make_string(cast(u8 const *)name, name_len);
 		is_setjmp = callee_name == "setjmp" || callee_name == "_setjmp" || callee_name == "_setjmpex" || callee_name == "__setjmp14";
 
-		if (callee_name == "_setjmpex" && arg_count == 2 &&
-		    build_context.metrics.os == TargetOs_windows && build_context.metrics.arch == TargetArch_arm64) {
+		if (callee_name == "_setjmpex" && arg_count == 2 && is_windows_arm64()) {
 			LLVMTypeRef  frame_type = LLVMTypeOf(args[1]);
 			LLVMTypeKind frame_kind = LLVMGetTypeKind(frame_type);
-			if (frame_kind == LLVMPointerTypeKind) {
-				args[1] = lb_call_ptr_intrinsic(p, "llvm.sponentry", nullptr, 0);
-			} else if (frame_kind == LLVMIntegerTypeKind && LLVMGetIntTypeWidth(frame_type) == 64) {
-				args[1] = LLVMBuildPtrToInt(p->builder, lb_call_ptr_intrinsic(p, "llvm.sponentry", nullptr, 0), frame_type, "");
+			bool is_int64 = frame_kind == LLVMIntegerTypeKind && LLVMGetIntTypeWidth(frame_type) == 64;
+			if (frame_kind == LLVMPointerTypeKind || is_int64) {
+				LLVMValueRef sp = lb_call_ptr_intrinsic(p, "llvm.sponentry", nullptr, 0);
+				args[1] = is_int64 ? LLVMBuildPtrToInt(p->builder, sp, frame_type, "") : sp;
 			}
 		}
 	}
@@ -2761,9 +2746,8 @@ gb_internal lbValue lb_emit_call(lbProcedure *p, lbValue value, Array<lbValue> c
 		}
 
 		if (is_c_vararg) {
-			bool windows_arm64 = build_context.metrics.os == TargetOs_windows && build_context.metrics.arch == TargetArch_arm64;
 			for (isize i = param_count; i < args.count; i++) {
-				if (windows_arm64) {
+				if (is_windows_arm64()) {
 					lb_add_windows_arm64_variadic_arg(p, &processed_args, args[i]);
 				} else {
 					array_add(&processed_args, args[i]);
@@ -6379,7 +6363,7 @@ gb_internal lbValue lb_build_builtin_proc(lbProcedure *p, Ast *expr, TypeAndValu
 				value = lb_emit_aapcs64_va_arg(p, ptr, promoted);
 			} else if (build_context.metrics.arch == TargetArch_i386) {
 				value = lb_emit_i386_va_arg(p, ptr, promoted);
-			} else if (build_context.metrics.os == TargetOs_windows && build_context.metrics.arch == TargetArch_arm64) {
+			} else if (is_windows_arm64()) {
 				value = lb_emit_windows_arm64_va_arg(p, ptr, promoted);
 			} else if (is_win64 && LLVMGetTypeKind(llvm_type) == LLVMIntegerTypeKind && LLVMGetIntTypeWidth(llvm_type) < 64) {
 				LLVMValueRef slot = LLVMBuildVAArg(p->builder, ptr.value, lb_type(p->module, t_u64), "");
