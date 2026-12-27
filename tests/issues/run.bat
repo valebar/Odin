@@ -8,12 +8,9 @@ set COMMON=-define:ODIN_TEST_FANCY=false -vet -strict-style -ignore-unused-defin
 set ODIN=..\..\..\odin
 set ODIN_FULL=%CD%\..\..\..\odin.exe
 
-rem ODIN_ARM64 is set by run_tests.bat, or read here from the machine field of odin.exe's PE header when this is run on its own.
-if not defined ODIN_ARM64 (
-	for /f %%m in ('powershell -NoProfile -Command "$b = [IO.File]::ReadAllBytes('..\..\..\odin.exe'); [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 0x3C) + 4)" 2^>NUL') do (
-		if "%%m" == "43620" set ODIN_ARM64=1
-	)
-)
+rem ODIN_ARM64 is set by run_tests.bat, or here when this is run on its own. The path is relative, as the helper puts it
+rem in a single-quoted PowerShell string, which an apostrophe in an absolute path would end.
+if not defined ODIN_ARM64 call "%~dp0..\..\misc\is_odin_arm64.bat" ..\..\..\odin.exe
 
 @echo on
 
@@ -386,7 +383,7 @@ fc /b pr_7848.cbor pr_7848_again.cbor > nul || exit /b
 @if "%ODIN_TESTS_NO_CLANG%" == "" (
 	clang --target=x86_64-pc-windows-msvc -c "..\test_issue_win64_wide_vector_args\test_issue_win64_wide_vector_args.c" -o test_issue_win64_wide_vector_args_c.o -mavx2 || exit /b
 	set WIDE_VECTOR_C=1
-) else if not defined ODIN_ARM64 (
+) else if not "%ODIN_ARM64%" == "1" (
 	cl -c "..\test_issue_win64_wide_vector_args\test_issue_win64_wide_vector_args.c" /Fo:test_issue_win64_wide_vector_args_c.o /arch:AVX2 || exit /b
 	set WIDE_VECTOR_C=1
 ) else (

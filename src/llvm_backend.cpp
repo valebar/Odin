@@ -4622,7 +4622,7 @@ gb_internal bool lb_generate_code(lbGenerator *gen) {
 		gb_string_free(start);
 	}
 
-	if (build_context.no_crt && build_context.metrics.os == TargetOs_windows && build_context.metrics.arch == TargetArch_arm64) {
+	if (build_context.no_crt && is_windows_arm64()) {
 		// NOTE: Without the CRT nothing provides `__chkstk`, which LLVM calls in the prologue of procedures that
 		// allocate more than a page of stack. On arm64 it takes the allocation size divided by 16 in x15, and
 		// touches every page below sp down to the new stack pointer, preserving every register but x16 and x17.

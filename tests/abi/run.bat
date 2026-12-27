@@ -1,4 +1,7 @@
 @echo off
+REM ODIN_ARM64 and the other variables set here stay in this script, so a later run after odin.exe is rebuilt
+REM for another architecture detects it again.
+setlocal
 
 REM The ABI comparator. Every check is "Odin agrees with the platform C compiler"
 
@@ -9,16 +12,12 @@ REM argument here goes to `odin test`, e.g. `run.bat -o:speed`.
 REM The corpus is run once per calling convention. "vectorcall" is checked
 REM against MSVC, which defines it, and which clang disagrees with in places.
 REM "com" has its own test, against MSVC's C++ methods.
-REM "vectorcall" is x86 only, so it is skipped for an arm64 odin.exe (ODIN_ARM64, set by run_tests.bat, or read
-REM here from the machine field of odin.exe's PE header when this is run on its own).
-if not defined ODIN_ARM64 (
-	for /f %%m in ('powershell -NoProfile -Command "$b = [IO.File]::ReadAllBytes('..\..\odin.exe'); [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 0x3C) + 4)" 2^>NUL') do (
-		if "%%m" == "43620" set ODIN_ARM64=1
-	)
-)
+REM "vectorcall" is x86 only, so it is skipped for an arm64 odin.exe (ODIN_ARM64, set by run_tests.bat, or here
+REM when this is run on its own).
+if not defined ODIN_ARM64 call "%~dp0..\..\misc\is_odin_arm64.bat" ..\..\odin.exe
 set ODIN_ARGS=%*
 call :corpus c clang || exit /b
-if not defined ODIN_ARM64 (
+if not "%ODIN_ARM64%" == "1" (
 	call :corpus vectorcall cl || exit /b
 )
 call :com || exit /b

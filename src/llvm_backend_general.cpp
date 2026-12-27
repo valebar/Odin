@@ -3928,6 +3928,12 @@ gb_internal void lb_add_target_attributes_to_proc(lbModule *m, LLVMValueRef proc
 	if (build_context.metrics.os == TargetOs_uefi) {
 		lb_add_attribute_to_proc_with_string(m, proc_value, str_lit("no-stack-arg-probe"), {});
 	}
+	// NOTE: Fast stack walks on Windows arm64, such as `RtlCaptureStackBackTrace` (`core:debug/trace`) and ETW, follow
+	// the chain of frame records that x29 points to rather than the unwind tables, and the ABI requires that chain.
+	// LLVM leaves the frame records out unless asked, as clang does by default, which left every procedure out of them.
+	if (is_windows_arm64()) {
+		lb_add_attribute_to_proc_with_string(m, proc_value, str_lit("frame-pointer"), str_lit("non-leaf"));
+	}
 }
 
 

@@ -4006,26 +4006,21 @@ gb_internal void lb_com_method_return(lbModule *m, lbFunctionType *ft, LLVMTypeR
 	
 	// NOTE: A vector only comes back through the pointer on x86, where MSVC's `__m128` is a union.
 	// On arm64 MSVC returns `float32x4_t` in v0.
-	if (!is_arch_x86() && lb_is_type_kind(return_type, LLVMVectorTypeKind)) {
-		return;
-	}
 	if (!lb_is_type_kind(return_type, LLVMStructTypeKind) &&
 	    !lb_is_type_kind(return_type, LLVMArrayTypeKind) &&
-	    !lb_is_type_kind(return_type, LLVMVectorTypeKind)) {
+	    !(is_arch_x86() && lb_is_type_kind(return_type, LLVMVectorTypeKind))) {
 		return;
 	}
 	
 	GB_ASSERT(ft->args.count > 0 && ft->args[0].kind == lbArg_Direct && lb_arg_param_count(&ft->args[0]) == 1);
-	ft->ret = lb_arg_type_indirect(return_type, lb_create_enum_attribute_with_type(m->ctx, "sret", return_type));
+	// NOTE: The callee also returns the pointer, which LLVM does itself for an `sret` only on x86. On arm64 it does
+	// so only for an `inreg sret`, and only with SelectionDAG: GlobalISel and FastISel (-o:none and -o:minimal)
+	// leave it out. Without `sret` the pointer is an argument like any other, in x1 after `this`, as MSVC passes
+	// it, and returning it puts it in x0.
+	LLVMAttributeRef sret = is_arch_x86() ? lb_create_enum_attribute_with_type(m->ctx, "sret", return_type) : nullptr;
+	ft->ret = lb_arg_type_indirect(return_type, sret);
 	ft->ret_after_first_arg = true;
-	if (!is_arch_x86()) {
-		// NOTE: The callee also returns the pointer, which LLVM does itself for an `sret` only on x86. On arm64 it does
-		// so only for an `inreg sret`, and only with SelectionDAG: GlobalISel and FastISel (-o:none and -o:minimal)
-		// leave it out. Without `sret` the pointer is an argument like any other, in x1 after `this`, as MSVC passes
-		// it, and returning it puts it in x0.
-		ft->ret.attribute = nullptr;
-		ft->ret_ptr_returned = true;
-	}
+	ft->ret_ptr_returned = !is_arch_x86();
 }
 
 gb_internal LB_ABI_INFO(lb_get_abi_info) {
