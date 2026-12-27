@@ -21,15 +21,11 @@ for %%A in (%*) do (
 	)
 )
 
-rem The tests target the compiler's own architecture, read from the machine field of odin.exe's PE header.
-rem The address sanitizer is only supported on amd64. The build tags of the vendor tests leave out the libraries
-rem that are only bundled as x64 builds for Windows.
-set ODIN_ARM64=
-for /f %%m in ('powershell -NoProfile -Command "$b = [IO.File]::ReadAllBytes('odin.exe'); [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 0x3C) + 4)"') do (
-	if "%%m" == "43620" set ODIN_ARM64=1
-)
+rem The tests target the compiler's own architecture. The address sanitizer is only supported on amd64. The build tags
+rem of the vendor tests leave out the libraries that are only bundled as x64 builds for Windows.
+call "%~dp0misc\is_odin_arm64.bat" odin.exe
 set ASAN=-sanitize:address
-if defined ODIN_ARM64 set ASAN=
+if "%ODIN_ARM64%" == "1" set ASAN=
 
 rem Check if clang is present
 if not defined ODIN_TESTS_NO_CLANG (
@@ -145,6 +141,6 @@ call run.bat || exit /b
 	@echo WARNING:  ODIN_TESTS_NO_CLANG specified - ABI tests have been skipped.
 )
 
-@if defined ODIN_ARM64 (
+@if "%ODIN_ARM64%" == "1" (
 	@echo WARNING:  arm64 - the address sanitizer, the tests of the x64 only vendor libraries and the vectorcall ABI tests have been skipped.
 )
